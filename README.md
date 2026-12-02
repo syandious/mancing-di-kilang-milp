@@ -12,7 +12,13 @@ pip install -r requirements.txt
 python ems_milp.py                                  # S1 baseline + S2/S3/S4 MILP
 python ems_milp.py --dt 1 --time-limit 600          # full 1-minute resolution
 python ems_milp.py --battery-kwh 1200 --battery-kw 1200 --csv s4.csv --plot s4.png
+streamlit run app.py                                # interactive dashboard
 ```
+
+The dashboard lets you compare MILP scenarios, adjust storage and operating
+settings, inspect interactive dispatch charts, and download a schedule as CSV.
+It uses the same synthetic load profile and perfect-foresight optimization as
+the command-line model; it is intended for planning, not real-time control.
 
 Example output (default settings):
 
