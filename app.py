@@ -87,6 +87,49 @@ def phase_bar_chart(
     return figure
 
 
+def phase_metrics_chart(
+    row: pd.Series,
+    phase: str,
+    scenario: str,
+) -> go.Figure:
+    metrics = (
+        ("Genset menyala rata-rata", "Average gensets online", "Gensets"),
+        ("BBM (L)", "Fuel by phase", "Fuel (L)"),
+        ("Beban rata-rata (kW)", "Average phase load", "Load (kW)"),
+        ("Loading rata-rata (%)", "Average phase loading", "Loading (%)"),
+    )
+    figure = make_subplots(
+        rows=2,
+        cols=2,
+        subplot_titles=tuple(title for _, title, _ in metrics),
+    )
+    for index, (column, _, unit) in enumerate(metrics):
+        subplot_row, subplot_column = divmod(index, 2)
+        value = float(row[column])
+        figure.add_trace(
+            go.Bar(
+                x=[phase],
+                y=[value],
+                text=[f"{value:,.2f}"],
+                textposition="auto",
+                showlegend=False,
+            ),
+            row=subplot_row + 1,
+            col=subplot_column + 1,
+        )
+        figure.update_yaxes(
+            title_text=unit,
+            row=subplot_row + 1,
+            col=subplot_column + 1,
+        )
+    figure.update_layout(
+        title=f"{scenario} — {phase}",
+        showlegend=False,
+        height=520,
+    )
+    return figure
+
+
 st.set_page_config(page_title="Jack-up EMS MILP", page_icon="⚡", layout="wide")
 st.title("Jack-up EMS: Interactive MILP")
 st.caption(
@@ -178,6 +221,17 @@ with st.sidebar:
             "Run optimization", type="primary", use_container_width=True
         )
 
+workbook_path = Path(__file__).with_name("Data_Genset_per_Mode_Petroleague.xlsx")
+if workbook_path.is_file():
+    reference_sheets = load_reference_workbook(str(workbook_path))
+    model_phase = phase_rows(reference_sheets["Per Fase (Model)"], selected_phase)
+    dashboard_phase = phase_rows(
+        reference_sheets["S2 per Fase (Dashboard)"], selected_phase
+    )
+else:
+    model_phase = pd.DataFrame()
+    dashboard_phase = pd.DataFrame()
+
 if run_model:
     if not selected_names:
         st.error("Select at least one MILP scenario.")
@@ -263,6 +317,37 @@ else:
     metric_columns[1].metric("Fuel saved vs S1", f"{fuel_saving:.1f}%")
     metric_columns[2].metric("Genset starts", f"{result['starts']}")
     metric_columns[3].metric("N-1 secure", f"{result['secure'] * 100:.1f}%")
+
+    if not model_phase.empty:
+        selected_phase_row = model_phase.loc[
+            model_phase["Skenario"].eq(f"S{scenario_id}")
+        ]
+        if not selected_phase_row.empty:
+            phase_row = selected_phase_row.iloc[0]
+            st.markdown(
+                f"#### {selected_result_name} — {selected_phase} reference metrics"
+            )
+            st.caption(
+                "Values are from the workbook's per-phase model and are separate "
+                "from the live full-day optimization."
+            )
+            phase_metrics = st.columns(4)
+            phase_metrics[0].metric(
+                "Average gensets online",
+                f"{float(phase_row['Genset menyala rata-rata']):,.2f}",
+            )
+            phase_metrics[1].metric(
+                "Fuel by phase",
+                f"{float(phase_row['BBM (L)']):,.2f} L",
+            )
+            phase_metrics[2].metric(
+                "Average phase load",
+                f"{float(phase_row['Beban rata-rata (kW)']):,.2f} kW",
+            )
+            phase_metrics[3].metric(
+                "Average phase loading",
+                f"{float(phase_row['Loading rata-rata (%)']):,.2f}%",
+            )
 
     if result["gap"] is not None:
         st.caption(
@@ -394,16 +479,9 @@ st.caption(
     "These charts filter the workbook reference data. They do not change the "
     "full-day MILP results above."
 )
-workbook_path = Path(__file__).with_name("Data_Genset_per_Mode_Petroleague.xlsx")
 if not workbook_path.is_file():
     st.error(f"Reference workbook not found: {workbook_path.name}")
 else:
-    reference_sheets = load_reference_workbook(str(workbook_path))
-    model_phase = phase_rows(reference_sheets["Per Fase (Model)"], selected_phase)
-    dashboard_phase = phase_rows(
-        reference_sheets["S2 per Fase (Dashboard)"], selected_phase
-    )
-
     if model_phase.empty or dashboard_phase.empty:
         st.warning(f"No workbook rows were found for phase {selected_phase}.")
     else:
@@ -493,6 +571,44 @@ else:
                     ),
                     use_container_width=True,
                 )
+
+        for scenario_name in ("S3", "S4"):
+            scenario_rows = model_phase.loc[
+                model_phase["Skenario"].eq(scenario_name)
+            ]
+            if scenario_rows.empty:
+                st.warning(
+                    f"No {scenario_name} model data was found for {selected_phase}."
+                )
+                continue
+
+            scenario_row = scenario_rows.iloc[0]
+            st.markdown(f"#### {scenario_name} phase model")
+            st.caption(
+                "Model-only reference data; no dashboard export for this scenario "
+                "is included in the workbook."
+            )
+            scenario_metrics = st.columns(4)
+            scenario_metrics[0].metric(
+                "Average gensets online",
+                f"{float(scenario_row['Genset menyala rata-rata']):,.2f}",
+            )
+            scenario_metrics[1].metric(
+                "Fuel by phase",
+                f"{float(scenario_row['BBM (L)']):,.2f} L",
+            )
+            scenario_metrics[2].metric(
+                "Average phase load",
+                f"{float(scenario_row['Beban rata-rata (kW)']):,.2f} kW",
+            )
+            scenario_metrics[3].metric(
+                "Average phase loading",
+                f"{float(scenario_row['Loading rata-rata (%)']):,.2f}%",
+            )
+            st.plotly_chart(
+                phase_metrics_chart(scenario_row, selected_phase, scenario_name),
+                use_container_width=True,
+            )
 
 st.download_button(
     "Download original Excel workbook",

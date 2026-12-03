@@ -21,7 +21,9 @@ It uses the same synthetic load profile and perfect-foresight optimization as
 the command-line model; it is intended for planning, not real-time control.
 The dashboard also includes phase buttons that filter charts from
 `Data_Genset_per_Mode_Petroleague.xlsx`; the reference figures do not change
-the live full-day optimization results.
+the live full-day optimization results. The inspected scenario shows numerical
+phase KPIs, and the S3/S4 phase detail charts are labeled as model-only because
+the workbook has no S3/S4 dashboard exports.
 
 Example output (default settings):
 
