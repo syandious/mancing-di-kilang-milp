@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import csv
 from io import StringIO
+from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
@@ -24,6 +26,16 @@ SCENARIOS = {
     4: "S4 + Battery & SC (MILP)",
 }
 SCENARIO_IDS = {name: scenario_id for scenario_id, name in SCENARIOS.items()}
+
+
+@st.cache_data
+def load_reference_workbook(file_path: str) -> dict[str, pd.DataFrame]:
+    sheets = pd.read_excel(file_path, sheet_name=None, header=None)
+    return {
+        name: sheet.dropna(how="all").dropna(axis="columns", how="all")
+        for name, sheet in sheets.items()
+    }
+
 
 st.set_page_config(page_title="Jack-up EMS MILP", page_icon="⚡", layout="wide")
 st.title("Jack-up EMS: Interactive MILP")
@@ -316,3 +328,30 @@ else:
         file_name=f"schedule_s{scenario_id}.csv",
         mime="text/csv",
     )
+
+with st.expander("Workbook reference data", expanded=False):
+    st.caption(
+        "Reference figures from Data_Genset_per_Mode_Petroleague.xlsx. "
+        "These tables do not change the live MILP calculations."
+    )
+    workbook_path = Path(__file__).with_name(
+        "Data_Genset_per_Mode_Petroleague.xlsx"
+    )
+    if not workbook_path.is_file():
+        st.error(f"Reference workbook not found: {workbook_path.name}")
+    else:
+        reference_sheets = load_reference_workbook(str(workbook_path))
+        reference_tabs = st.tabs(list(reference_sheets))
+        for sheet_name, tab in zip(reference_sheets, reference_tabs):
+            with tab:
+                st.dataframe(
+                    reference_sheets[sheet_name],
+                    hide_index=True,
+                    use_container_width=True,
+                )
+        st.download_button(
+            "Download original Excel workbook",
+            data=workbook_path.read_bytes(),
+            file_name=workbook_path.name,
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )

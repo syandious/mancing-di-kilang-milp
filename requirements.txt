@@ -4,3 +4,5 @@ matplotlib>=3.5 # optional, only for --plot
 pytest>=7       # optional, only for tests
 streamlit>=1.32
 plotly>=5.18
+pandas>=1.5
+openpyxl>=3.1
