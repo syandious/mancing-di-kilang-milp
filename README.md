@@ -19,9 +19,9 @@ The dashboard lets you compare MILP scenarios, adjust storage and operating
 settings, inspect interactive dispatch charts, and download a schedule as CSV.
 It uses the same synthetic load profile and perfect-foresight optimization as
 the command-line model; it is intended for planning, not real-time control.
-The dashboard also includes a reference section with the sheets from
-`Data_Genset_per_Mode_Petroleague.xlsx`; those reference figures do not change
-the live optimization results.
+The dashboard also includes phase buttons that filter charts from
+`Data_Genset_per_Mode_Petroleague.xlsx`; the reference figures do not change
+the live full-day optimization results.
 
 Example output (default settings):
 

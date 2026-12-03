@@ -26,6 +26,14 @@ SCENARIOS = {
     4: "S4 + Battery & SC (MILP)",
 }
 SCENARIO_IDS = {name: scenario_id for scenario_id, name in SCENARIOS.items()}
+PHASES = (
+    "Drilling-1",
+    "Circulating",
+    "POOH",
+    "BHA handling",
+    "RIH",
+    "Drilling-2",
+)
 
 
 @st.cache_data
@@ -35,6 +43,48 @@ def load_reference_workbook(file_path: str) -> dict[str, pd.DataFrame]:
         name: sheet.dropna(how="all").dropna(axis="columns", how="all")
         for name, sheet in sheets.items()
     }
+
+
+def phase_rows(sheet: pd.DataFrame, phase: str) -> pd.DataFrame:
+    headers = sheet.index[
+        sheet.iloc[:, 0].eq("Skenario") & sheet.iloc[:, 1].eq("Fase")
+    ]
+    if len(headers) == 0:
+        raise ValueError("Workbook sheet does not contain a phase data table.")
+
+    header_position = int(sheet.index.get_loc(headers[0]))
+    columns = sheet.iloc[header_position].tolist()
+    columns = [
+        column if pd.notna(column) else f"Column {index + 1}"
+        for index, column in enumerate(columns)
+    ]
+    rows = sheet.iloc[header_position + 1 :].copy()
+    rows.columns = columns
+    return rows.loc[rows["Fase"].eq(phase)].reset_index(drop=True)
+
+
+def phase_bar_chart(
+    data: pd.DataFrame,
+    category: str,
+    value: str,
+    title: str,
+    yaxis_title: str,
+) -> go.Figure:
+    figure = go.Figure(
+        go.Bar(
+            x=data[category],
+            y=data[value],
+            text=data[value],
+            textposition="auto",
+        )
+    )
+    figure.update_layout(
+        title=title,
+        xaxis_title="",
+        yaxis_title=yaxis_title,
+        showlegend=False,
+    )
+    return figure
 
 
 st.set_page_config(page_title="Jack-up EMS MILP", page_icon="⚡", layout="wide")
@@ -50,6 +100,16 @@ st.info(
 
 with st.sidebar:
     st.header("Model settings")
+    selected_phase = st.pills(
+        "Phase for analysis",
+        options=PHASES,
+        selection_mode="single",
+        default=PHASES[0],
+        required=True,
+        key="analysis_phase",
+        help="Filters the workbook reference charts only; the MILP still optimizes the full day.",
+        wrap=True,
+    )
     with st.form("model_settings"):
         dt_min = st.select_slider(
             "Time step",
@@ -329,29 +389,115 @@ else:
         mime="text/csv",
     )
 
-with st.expander("Workbook reference data", expanded=False):
-    st.caption(
-        "Reference figures from Data_Genset_per_Mode_Petroleague.xlsx. "
-        "These tables do not change the live MILP calculations."
+st.subheader(f"Phase analysis — {selected_phase}")
+st.caption(
+    "These charts filter the workbook reference data. They do not change the "
+    "full-day MILP results above."
+)
+workbook_path = Path(__file__).with_name("Data_Genset_per_Mode_Petroleague.xlsx")
+if not workbook_path.is_file():
+    st.error(f"Reference workbook not found: {workbook_path.name}")
+else:
+    reference_sheets = load_reference_workbook(str(workbook_path))
+    model_phase = phase_rows(reference_sheets["Per Fase (Model)"], selected_phase)
+    dashboard_phase = phase_rows(
+        reference_sheets["S2 per Fase (Dashboard)"], selected_phase
     )
-    workbook_path = Path(__file__).with_name(
-        "Data_Genset_per_Mode_Petroleague.xlsx"
-    )
-    if not workbook_path.is_file():
-        st.error(f"Reference workbook not found: {workbook_path.name}")
+
+    if model_phase.empty or dashboard_phase.empty:
+        st.warning(f"No workbook rows were found for phase {selected_phase}.")
     else:
-        reference_sheets = load_reference_workbook(str(workbook_path))
-        reference_tabs = st.tabs(list(reference_sheets))
-        for sheet_name, tab in zip(reference_sheets, reference_tabs):
-            with tab:
-                st.dataframe(
-                    reference_sheets[sheet_name],
-                    hide_index=True,
+        st.markdown("#### Model per-phase comparison")
+        model_charts = st.columns(4)
+        with model_charts[0]:
+            st.plotly_chart(
+                phase_bar_chart(
+                    model_phase,
+                    "Skenario",
+                    "Genset menyala rata-rata",
+                    "Average gensets online",
+                    "Gensets",
+                ),
+                use_container_width=True,
+            )
+        with model_charts[1]:
+            st.plotly_chart(
+                phase_bar_chart(
+                    model_phase,
+                    "Skenario",
+                    "BBM (L)",
+                    "Fuel by phase",
+                    "Fuel (L)",
+                ),
+                use_container_width=True,
+            )
+        with model_charts[2]:
+            st.plotly_chart(
+                phase_bar_chart(
+                    model_phase,
+                    "Skenario",
+                    "Beban rata-rata (kW)",
+                    "Average phase load",
+                    "Load (kW)",
+                ),
+                use_container_width=True,
+            )
+        with model_charts[3]:
+            st.plotly_chart(
+                phase_bar_chart(
+                    model_phase,
+                    "Skenario",
+                    "Loading rata-rata (%)",
+                    "Average generator loading",
+                    "Loading (%)",
+                ),
+                use_container_width=True,
+            )
+
+        model_s2 = model_phase.loc[model_phase["Skenario"].eq("S2")].iloc[0]
+        dashboard_s2 = dashboard_phase.iloc[0]
+        s2_sources = pd.DataFrame(
+            {
+                "Source": ["Per Fase (Model)", "S2 per Fase (Dashboard)"],
+                "Average gensets": [
+                    model_s2["Genset menyala rata-rata"],
+                    dashboard_s2["Genset menyala rata-rata"],
+                ],
+                "Fuel (L)": [model_s2["BBM (L)"], dashboard_s2["BBM (L)"]],
+                "Average load (kW)": [
+                    model_s2["Beban rata-rata (kW)"],
+                    dashboard_s2["Beban rata-rata (kW)"],
+                ],
+            }
+        )
+        st.markdown("#### S2 source comparison")
+        st.caption(
+            "The workbook notes that these S2 figures come from different sources "
+            "and may not match."
+        )
+        source_charts = st.columns(3)
+        for column, metric, title, yaxis_title in zip(
+            source_charts,
+            ("Average gensets", "Fuel (L)", "Average load (kW)"),
+            ("Average gensets online", "Fuel by phase", "Average load"),
+            ("Gensets", "Fuel (L)", "Load (kW)"),
+        ):
+            with column:
+                st.plotly_chart(
+                    phase_bar_chart(
+                        s2_sources,
+                        "Source",
+                        metric,
+                        title,
+                        yaxis_title,
+                    ),
                     use_container_width=True,
                 )
-        st.download_button(
-            "Download original Excel workbook",
-            data=workbook_path.read_bytes(),
-            file_name=workbook_path.name,
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
+
+st.download_button(
+    "Download original Excel workbook",
+    data=workbook_path.read_bytes() if workbook_path.is_file() else b"",
+    file_name=workbook_path.name,
+    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    disabled=not workbook_path.is_file(),
+)
