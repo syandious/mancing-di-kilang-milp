@@ -272,6 +272,7 @@ if run_model:
             st.error(f"Optimization failed: {exc}")
 
 last_run = st.session_state.get("last_run")
+selected_scenario_id = None
 if last_run is None:
     st.write("Choose settings in the sidebar and run the optimization to begin.")
 else:
@@ -310,6 +311,7 @@ else:
         options=list(scenario_by_name),
     )
     scenario_id, result = scenario_by_name[selected_result_name]
+    selected_scenario_id = scenario_id
 
     fuel_saving = (1 - result["fuel"] / baseline_fuel) * 100
     metric_columns = st.columns(4)
@@ -317,37 +319,6 @@ else:
     metric_columns[1].metric("Fuel saved vs S1", f"{fuel_saving:.1f}%")
     metric_columns[2].metric("Genset starts", f"{result['starts']}")
     metric_columns[3].metric("N-1 secure", f"{result['secure'] * 100:.1f}%")
-
-    if not model_phase.empty:
-        selected_phase_row = model_phase.loc[
-            model_phase["Skenario"].eq(f"S{scenario_id}")
-        ]
-        if not selected_phase_row.empty:
-            phase_row = selected_phase_row.iloc[0]
-            st.markdown(
-                f"#### {selected_result_name} — {selected_phase} reference metrics"
-            )
-            st.caption(
-                "Values are from the workbook's per-phase model and are separate "
-                "from the live full-day optimization."
-            )
-            phase_metrics = st.columns(4)
-            phase_metrics[0].metric(
-                "Average gensets online",
-                f"{float(phase_row['Genset menyala rata-rata']):,.2f}",
-            )
-            phase_metrics[1].metric(
-                "Fuel by phase",
-                f"{float(phase_row['BBM (L)']):,.2f} L",
-            )
-            phase_metrics[2].metric(
-                "Average phase load",
-                f"{float(phase_row['Beban rata-rata (kW)']):,.2f} kW",
-            )
-            phase_metrics[3].metric(
-                "Average phase loading",
-                f"{float(phase_row['Loading rata-rata (%)']):,.2f}%",
-            )
 
     if result["gap"] is not None:
         st.caption(
@@ -570,6 +541,42 @@ else:
                         yaxis_title,
                     ),
                     use_container_width=True,
+                )
+
+        if selected_scenario_id is not None:
+            selected_phase_row = model_phase.loc[
+                model_phase["Skenario"].eq(f"S{selected_scenario_id}")
+            ]
+            if selected_phase_row.empty:
+                st.warning(
+                    f"No model metrics were found for S{selected_scenario_id} "
+                    f"during {selected_phase}."
+                )
+            else:
+                phase_row = selected_phase_row.iloc[0]
+                st.markdown(
+                    f"#### S{selected_scenario_id} — {selected_phase} phase metrics"
+                )
+                st.caption(
+                    "Workbook reference values; these do not change the live "
+                    "full-day optimization."
+                )
+                phase_metrics = st.columns(4)
+                phase_metrics[0].metric(
+                    "Average gensets online",
+                    f"{float(phase_row['Genset menyala rata-rata']):,.2f}",
+                )
+                phase_metrics[1].metric(
+                    "Fuel by phase",
+                    f"{float(phase_row['BBM (L)']):,.2f} L",
+                )
+                phase_metrics[2].metric(
+                    "Average phase load",
+                    f"{float(phase_row['Beban rata-rata (kW)']):,.2f} kW",
+                )
+                phase_metrics[3].metric(
+                    "Average phase loading",
+                    f"{float(phase_row['Loading rata-rata (%)']):,.2f}%",
                 )
 
         for scenario_name in ("S3", "S4"):
