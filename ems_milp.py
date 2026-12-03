@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import warnings
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -26,26 +27,34 @@ from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import coo_matrix
 
 # --------------------------------------------------------------------------
-# Data (same numbers as the dashboard)
+# Model inputs
 # --------------------------------------------------------------------------
 N_UNITS, P_RATED = 5, 1720.0          # five 1,720 ekW generators
 FUEL_A, FUEL_B = 0.232, 0.031         # F = A*P + B*Prated*n   [L/h]
 START_L, CO2_KG_PER_L = 5.0, 2.68
 
-PLAN = [("Drilling", 360), ("Circulating", 120), ("Tripping out (POOH)", 360),
-        ("Casing & logging", 120), ("Tripping in (RIH)", 360), ("Drilling", 120)]
+PLAN = [
+    ("Drilling", 360),
+    ("Circulating", 120),
+    ("Tripping out (POOH)", 360),
+    ("BHA handling", 120),
+    ("Tripping in (RIH)", 360),
+    ("Drilling", 120),
+]
 
 
 @dataclass(frozen=True)
 class Params:
     dt_min: int = 5                  # MILP time step [min]; 1 = full resolution
     batt_kwh: float = 800.0          # battery energy
-    batt_kw: float = 1000.0          # battery power
+    batt_kw: float = 300.0           # paper-reference battery power limit
     batt_eff: float = 0.95           # one-way efficiency
+    soc_min: float = 0.20            # minimum battery SOC
+    soc_max: float = 0.90            # maximum battery SOC
     soc_target: float = 0.60         # initial and terminal SOC (fraction)
-    regen_eff: float = 0.95          # braking energy -> battery efficiency
-    sc_share: float = 0.20           # SC power rating as fraction of battery power
-    sc_kwh: float = 10.0             # SC usable energy
+    regen_eff: float = 0.80          # braking energy -> battery efficiency
+    sc_kw: float = 1000.0            # supercapacitor power
+    sc_kwh: float = 12.5             # supercapacitor usable energy
     sc_eff: float = 0.98
     crit: float = 0.60               # N-1: critical load fraction
     cap_ratio: float = 0.92          # max average genset loading
@@ -58,7 +67,7 @@ class Params:
 
 
 # --------------------------------------------------------------------------
-# Load profile (exact port of the dashboard's seeded generator)
+# Synthetic load profile; replace with the paper's physical profile when available.
 # --------------------------------------------------------------------------
 def build_profile() -> dict[str, np.ndarray]:
     s = 7
@@ -80,7 +89,7 @@ def build_profile() -> dict[str, np.ndarray]:
                 L = 2300 + n * 160
             elif name.startswith("Tripping out"):
                 L = (3800 if k % 11 < 2 else 2200) + n * 120
-            elif name == "Casing & logging":
+            elif name == "BHA handling":
                 L = 1800 + n * 120
             else:  # RIH
                 c = k % 11
@@ -176,7 +185,7 @@ def solve_milp(scen: int, prof: dict, p: Params, time_limit=120.0, gap=1e-3,
     use_b, use_sc = scen >= 3, scen == 4
     Eb = p.batt_kwh if use_b else 0.0
     Pb = p.batt_kw if use_b else 0.0
-    Psc = p.sc_share * p.batt_kw if use_sc else 0.0
+    Psc = p.sc_kw if use_sc else 0.0
     Esc = p.sc_kwh if use_sc else 0.0
     soc0, sc0 = p.soc_target * Eb, 0.5 * Esc
 
@@ -194,7 +203,8 @@ def solve_milp(scen: int, prof: dict, p: Params, time_limit=120.0, gap=1e-3,
         hi[X("bc", t)] = Pb
         hi[X("rg", t)] = min(G[t], Pb)
         hi[X("res", t)] = Pb
-        hi[X("soc", t)] = Eb
+        lo[X("soc", t)] = p.soc_min * Eb
+        hi[X("soc", t)] = p.soc_max * Eb
         hi[X("scd", t)] = Psc
         hi[X("scc", t)] = Psc
         hi[X("scs", t)] = Esc
@@ -327,7 +337,18 @@ def main():
     ap.add_argument("--dt", type=int, default=5, help="MILP step in minutes (default 5)")
     ap.add_argument("--battery-kwh", type=float, default=Params.batt_kwh)
     ap.add_argument("--battery-kw", type=float, default=Params.batt_kw)
-    ap.add_argument("--sc-share", type=float, default=Params.sc_share)
+    ap.add_argument(
+        "--sc-kw",
+        type=float,
+        default=None,
+        help="supercapacitor power rating in kW",
+    )
+    ap.add_argument(
+        "--sc-share",
+        type=float,
+        default=None,
+        help=argparse.SUPPRESS,
+    )
     ap.add_argument("--crit", type=float, default=Params.crit)
     ap.add_argument("--time-limit", type=float, default=120.0)
     ap.add_argument("--csv", help="write the S4 schedule to this CSV file")
@@ -335,8 +356,26 @@ def main():
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
 
-    p = replace(Params(), dt_min=a.dt, batt_kwh=a.battery_kwh, batt_kw=a.battery_kw,
-                sc_share=a.sc_share, crit=a.crit)
+    if a.sc_kw is not None and a.sc_share is not None:
+        ap.error("use either --sc-kw or the deprecated --sc-share, not both")
+    if a.sc_share is not None:
+        warnings.warn(
+            "--sc-share is deprecated; use --sc-kw to set a kW rating",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        sc_kw = a.sc_share * a.battery_kw
+    else:
+        sc_kw = Params.sc_kw if a.sc_kw is None else a.sc_kw
+
+    p = replace(
+        Params(),
+        dt_min=a.dt,
+        batt_kwh=a.battery_kwh,
+        batt_kw=a.battery_kw,
+        sc_kw=sc_kw,
+        crit=a.crit,
+    )
     prof = build_profile()
     results = [baseline_pms(prof, p)]
     for s in (2, 3, 4):

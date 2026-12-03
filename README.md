@@ -11,7 +11,7 @@ exact optimisation using `scipy.optimize.milp` (HiGHS).
 pip install -r requirements.txt
 python ems_milp.py                                  # S1 baseline + S2/S3/S4 MILP
 python ems_milp.py --dt 1 --time-limit 600          # full 1-minute resolution
-python ems_milp.py --battery-kwh 1200 --battery-kw 1200 --csv s4.csv --plot s4.png
+python ems_milp.py --battery-kwh 800 --battery-kw 300 --sc-kw 1000 --csv s4.csv --plot s4.png
 streamlit run app.py                                # interactive dashboard
 ```
 
@@ -31,8 +31,8 @@ Example output (default settings):
 |---|---|---|---|
 | S1 Conventional PMS (heuristic) | 16,940 | – | 68 |
 | S2 Phase-aware gensets (MILP) | 16,657 | −1.7 % | 7 |
-| S3 + Battery (MILP) | 15,813 | −6.6 % | 0 |
-| S4 + Battery & SC (MILP) | 15,813 | −6.6 % | 0 |
+| S3 + Battery (MILP) | 16,203 | −4.3 % | 6 |
+| S4 + Battery & SC (MILP) | 16,203 | −4.3 % | 6 |
 
 ## Formulation
 
@@ -48,7 +48,8 @@ linear, so commitment uses one integer *n_t* (units online), which is exact.
 | `Prated·n + res ≥ L_peak` | peak covered by gensets plus battery reserve |
 | `(n−1)·Prated + res ≥ crit·L_peak` | N-1 security |
 | `res·2min ≤ η·SOC` | battery counts as reserve only with 2 min of energy |
-| SOC and supercap energy dynamics | with efficiencies, regen braking energy goes into the battery |
+| `20% ≤ SOC_t/E_b ≤ 90%` | battery SOC limits |
+| SOC and supercap energy dynamics | battery efficiency 0.95; regen-to-battery efficiency 0.80 |
 | `y_t ≥ n_t − n_{t−1}` | start-ups |
 | `n_t ≥ Σ y_τ` over last 30 min | minimum up-time |
 | `SOC_T ≥ SOC_0` | cyclic day, fair comparison |
@@ -61,13 +62,28 @@ coarser steps stay conservative on security.
 - **S1 is not a MILP.** It is the reactive PMS rule set ported unchanged, used as baseline.
 - The MILP has perfect foresight of the day, so S2–S4 are lower bounds for what a
   real controller can achieve.
-- The supercapacitor is sized as `sc_share × battery power` with a small energy
-  (`sc_kwh`, default 10 kWh), an assumption the dashboard did not define. At default
-  settings it gives no extra fuel saving over the battery alone (S3 = S4).
+- Settings applied from the discrepancy table: 300 kW battery power, 20–90% SOC,
+  0.80 regen efficiency, and a 1,000 kW / 12.5 kWh supercapacitor. Battery energy
+  remains at the existing 800 kWh model setting.
+- The 92% maximum genset loading, 30-minute minimum up-time, and end-of-day
+  SOC-at-least-starting-SOC rule are additional model assumptions; they are not
+  specified in the comparison table as paper requirements.
 - Charge and discharge are not forced exclusive; the solution is checked for
   simultaneous use (0 steps).
-- Load profile is the dashboard's synthetic seeded profile, not measured data.
-  Replace `build_profile()` with real data for real conclusions.
+- `build_profile()` is still a synthetic seeded profile, not the paper's
+  physical hook-load / mud-pump / top-drive profile. The corrected equipment
+  settings alone do not reproduce the paper's results. Replace it with the
+  paper's load data before making paper-alignment claims.
+- With the synthetic profile, S3 and S4 still return the same fuel use and the
+  supercapacitor is unused. This is not a reproduction of the paper's reported
+  S4 saving; the actual physical profile is needed to evaluate that result.
+- The wiper-trip disturbance test is not implemented because its time-series
+  load event was not provided. Battery cycles/day and phase-specific low-load
+  attribution are also not reported by the live solver; cycle-count results need
+  a defined cycle metric and the source profile.
+- The dashboard reports fuel cost, not equipment CAPEX.
+- `--sc-share` remains as a deprecated CLI alias for compatibility; use
+  `--sc-kw` to specify the supercapacitor power directly.
 - Sources for the fuel curve, rig data and calibration are listed in the dashboard.
 
 ## Tests

@@ -138,7 +138,8 @@ st.caption(
 )
 st.info(
     "This is a planning tool: the MILP has perfect foresight of the full day "
-    "and uses a synthetic load profile. It is not a real-time controller."
+    "and uses a synthetic load profile, not the paper's physical load curve. "
+    "It is not a real-time controller."
 )
 
 with st.sidebar:
@@ -176,26 +177,25 @@ with st.sidebar:
         )
         soc_target = st.slider(
             "Initial / target battery SOC",
-            min_value=0.1,
-            max_value=0.9,
+            min_value=float(Params.soc_min),
+            max_value=float(Params.soc_max),
             value=float(Params.soc_target),
             step=0.05,
             format="%.0f%%",
         )
-        sc_share = st.slider(
-            "Supercapacitor power (% of battery)",
-            min_value=0.0,
-            max_value=1.0,
-            value=float(Params.sc_share),
-            step=0.05,
-            format="%.0f%%",
+        sc_kw = st.slider(
+            "Supercapacitor power (kW)",
+            min_value=0,
+            max_value=2000,
+            value=int(Params.sc_kw),
+            step=50,
         )
         sc_kwh = st.slider(
             "Supercapacitor capacity (kWh)",
             min_value=0.0,
             max_value=100.0,
             value=float(Params.sc_kwh),
-            step=5.0,
+            step=0.5,
         )
 
         st.subheader("Operation")
@@ -242,7 +242,7 @@ if run_model:
             batt_kwh=float(batt_kwh),
             batt_kw=float(batt_kw),
             soc_target=float(soc_target),
-            sc_share=float(sc_share),
+            sc_kw=float(sc_kw),
             sc_kwh=float(sc_kwh),
             crit=float(crit),
             price=float(price),
@@ -409,7 +409,9 @@ else:
     commitment.update_yaxes(title_text="Gensets online", secondary_y=False)
     if scenario_id >= 3:
         commitment.update_yaxes(
-            title_text="Battery SOC (%)", range=[0, 100], secondary_y=True
+            title_text="Battery SOC (%)",
+            range=[Params.soc_min * 100, Params.soc_max * 100],
+            secondary_y=True,
         )
     st.plotly_chart(commitment, use_container_width=True)
 
