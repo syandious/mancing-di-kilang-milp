@@ -2,7 +2,15 @@ import numpy as np
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ems_milp import Params, PLAN, P_RATED, baseline_pms, build_profile, solve_milp
+from ems_milp import (
+    Params,
+    PLAN,
+    P_RATED,
+    baseline_pms,
+    build_profile,
+    evaluate_unexpected_load_event,
+    solve_milp,
+)
 
 
 def test_profile_shape():
@@ -29,3 +37,28 @@ def test_constraints_hold():
     assert r["soc"].max() <= p.soc_max + 1e-9
     assert r["simultaneous_charge_discharge"] == 0
     assert r["secure"] == 1.0
+
+
+def test_unexpected_event_uses_generator_and_storage_reserves():
+    p = Params(dt_min=5)
+    result = {
+        "n": np.array([1]),
+        "gen": np.array([1500.0]),
+        "bat": np.array([0.0]),
+        "soc": np.array([p.soc_target]),
+        "sc": np.array([0.0]),
+        "sc_soc": np.array([p.sc_kwh / 2]),
+    }
+
+    response = evaluate_unexpected_load_event(
+        result, p, 4, start_min=0, duration_min=5, added_load_kw=1000
+    )
+
+    assert response["generator_support_kw"][0] == 220
+    assert 0 < response["sc_support_kw"][0] < p.sc_kw
+    assert response["battery_support_kw"][0] == p.batt_kw
+    assert response["unserved_minutes"] == 5
+    assert np.isclose(
+        response["unserved_kwh"],
+        response["unserved_kw"][0] * 5 / 60,
+    )

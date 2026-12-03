@@ -283,7 +283,139 @@ def solve_milp(scen: int, prof: dict, p: Params, time_limit=120.0, gap=1e-3,
         soc=V("soc") / Eb if Eb else np.zeros(T),
         load=Lm, status=res.message, gap=getattr(res, "mip_gap", None),
         simultaneous_charge_discharge=int(np.sum((V("bd") > 1e-3) & (V("bc") > 1e-3))),
+        sc_soc=V("scs"),
     )
+
+
+def evaluate_unexpected_load_event(
+    result: dict,
+    p: Params,
+    scen: int,
+    start_min: int,
+    duration_min: int,
+    added_load_kw: float,
+) -> dict:
+    """Estimate reserve response to a load spike without re-optimizing the schedule."""
+    if scen not in (2, 3, 4):
+        raise ValueError("scenario must be 2, 3, or 4")
+    if start_min < 0 or duration_min <= 0:
+        raise ValueError("event start must be non-negative and duration must be positive")
+    if added_load_kw <= 0:
+        raise ValueError("event load must be greater than zero")
+
+    dt = p.dt_min
+    end_min = start_min + duration_min
+    if end_min > len(result["n"]) * dt:
+        raise ValueError("event must end within the modeled day")
+
+    battery_capacity = p.batt_kwh if scen >= 3 else 0.0
+    battery_min = p.soc_min * battery_capacity
+    sc_capacity = p.sc_kwh if scen == 4 else 0.0
+    sc_start = 0.5 * sc_capacity
+    battery_depletion = 0.0
+    sc_depletion = 0.0
+    times, generator_support, sc_support = [], [], []
+    battery_support, unserved = [], []
+    unserved_minutes = 0.0
+    unserved_kwh = 0.0
+    generator_support_kwh = 0.0
+    sc_support_kwh = 0.0
+    battery_support_kwh = 0.0
+
+    for step, units in enumerate(result["n"]):
+        step_start, step_end = step * dt, (step + 1) * dt
+        overlap_start = max(start_min, step_start)
+        overlap_end = min(end_min, step_end)
+        overlap_min = max(0, overlap_end - overlap_start)
+        if overlap_min == 0:
+            continue
+
+        duration_h = overlap_min / 60
+        end_fraction = (overlap_end - step_start) / dt
+        if battery_capacity:
+            battery_base_start = (
+                p.soc_target * battery_capacity
+                if step == 0
+                else result["soc"][step - 1] * battery_capacity
+            )
+            battery_base_end = result["soc"][step] * battery_capacity
+            battery_at_event_end = battery_base_start + (
+                battery_base_end - battery_base_start
+            ) * end_fraction
+            battery_energy_available = max(
+                0.0, battery_at_event_end - battery_depletion - battery_min
+            )
+            battery_power_available = min(
+                p.batt_kw,
+                max(0.0, p.batt_kw - max(0.0, result["bat"][step])),
+            )
+            battery_power_available = min(
+                battery_power_available,
+                battery_energy_available * p.batt_eff / duration_h,
+            )
+        else:
+            battery_power_available = 0.0
+
+        if sc_capacity:
+            sc_base_start = sc_start if step == 0 else result["sc_soc"][step - 1]
+            sc_base_end = result["sc_soc"][step]
+            sc_at_event_end = sc_base_start + (
+                sc_base_end - sc_base_start
+            ) * end_fraction
+            sc_energy_available = max(0.0, sc_at_event_end - sc_depletion)
+            sc_power_available = min(
+                p.sc_kw,
+                max(0.0, p.sc_kw - max(0.0, result["sc"][step])),
+            )
+            sc_power_available = min(
+                sc_power_available,
+                sc_energy_available * p.sc_eff / duration_h,
+            )
+        else:
+            sc_power_available = 0.0
+
+        gen_headroom = max(
+            0.0, units * P_RATED - result["gen"][step]
+        )
+        gen_kw = min(added_load_kw, gen_headroom)
+        remaining_kw = added_load_kw - gen_kw
+        sc_kw = min(remaining_kw, sc_power_available)
+        remaining_kw -= sc_kw
+        battery_kw = min(remaining_kw, battery_power_available)
+        remaining_kw -= battery_kw
+
+        times.append((overlap_start + overlap_end) / 2)
+        generator_support.append(gen_kw)
+        sc_support.append(sc_kw)
+        battery_support.append(battery_kw)
+        unserved.append(remaining_kw)
+        generator_support_kwh += gen_kw * duration_h
+        sc_support_kwh += sc_kw * duration_h
+        battery_support_kwh += battery_kw * duration_h
+        if remaining_kw > 1e-6:
+            unserved_minutes += overlap_min
+            unserved_kwh += remaining_kw * duration_h
+
+        sc_depletion += sc_kw * duration_h / p.sc_eff if sc_capacity else 0.0
+        battery_depletion += (
+            battery_kw * duration_h / p.batt_eff if battery_capacity else 0.0
+        )
+
+    return {
+        "event_kw": added_load_kw,
+        "event_minutes": duration_min,
+        "unserved_minutes": unserved_minutes,
+        "unserved_kwh": unserved_kwh,
+        "generator_support_kwh": generator_support_kwh,
+        "sc_support_kwh": sc_support_kwh,
+        "battery_support_kwh": battery_support_kwh,
+        "peak_unserved_kw": max(unserved, default=0.0),
+        "time_min": np.asarray(times),
+        "generator_support_kw": np.asarray(generator_support),
+        "sc_support_kw": np.asarray(sc_support),
+        "battery_support_kw": np.asarray(battery_support),
+        "unserved_kw": np.asarray(unserved),
+    }
 
 
 # --------------------------------------------------------------------------

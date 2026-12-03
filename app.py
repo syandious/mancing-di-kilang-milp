@@ -16,6 +16,7 @@ from ems_milp import (
     Params,
     baseline_pms,
     build_profile,
+    evaluate_unexpected_load_event,
     solve_milp,
 )
 
@@ -217,6 +218,41 @@ with st.sidebar:
         time_limit = st.slider(
             "Solver time limit (seconds)", 15, 600, 120, step=15
         )
+        st.subheader("Unexpected load event")
+        event_enabled = st.checkbox(
+            "Run an exploratory load-spike test",
+            value=False,
+            help=(
+                "This applies a load spike after optimization; it does not "
+                "re-optimize the schedule."
+            ),
+        )
+        event_start_min = st.number_input(
+            "Event start (minute of day)",
+            min_value=0,
+            max_value=1439,
+            value=0,
+            step=1,
+        )
+        event_duration_min = st.number_input(
+            "Event duration (minutes)",
+            min_value=1,
+            max_value=1440,
+            value=1,
+            step=1,
+        )
+        event_load_kw = st.number_input(
+            "Additional event load (kW)",
+            min_value=0.0,
+            max_value=10_000.0,
+            value=0.0,
+            step=100.0,
+        )
+        st.caption(
+            "Event values are user inputs, not paper data. The test assumes "
+            "online gensets can immediately use nameplate headroom and checks "
+            "storage within its limits; it omits ramp/start dynamics."
+        )
         run_model = st.form_submit_button(
             "Run optimization", type="primary", use_container_width=True
         )
@@ -233,7 +269,13 @@ else:
     dashboard_phase = pd.DataFrame()
 
 if run_model:
-    if not selected_names:
+    if event_enabled and event_load_kw <= 0:
+        st.error("Enter an additional event load greater than 0 kW.")
+        st.session_state.pop("last_run", None)
+    elif event_enabled and event_start_min + event_duration_min > 24 * 60:
+        st.error("The event must end within the 24-hour modeled day.")
+        st.session_state.pop("last_run", None)
+    elif not selected_names:
         st.error("Select at least one MILP scenario.")
         st.session_state.pop("last_run", None)
     else:
@@ -261,11 +303,28 @@ if run_model:
                             time_limit=float(time_limit),
                         )
                     )
+                event_responses = {}
+                if event_enabled:
+                    event_responses = {
+                        scenario_id: evaluate_unexpected_load_event(
+                            result,
+                            p,
+                            scenario_id,
+                            int(event_start_min),
+                            int(event_duration_min),
+                            float(event_load_kw),
+                        )
+                        for scenario_id, result in zip(
+                            scenario_ids, results[1:]
+                        )
+                    }
             st.session_state["last_run"] = {
                 "params": p,
                 "results": results,
                 "scenario_ids": scenario_ids,
                 "time_limit": time_limit,
+                "event_enabled": event_enabled,
+                "event_responses": event_responses,
             }
         except RuntimeError as exc:
             st.session_state.pop("last_run", None)
@@ -414,6 +473,82 @@ else:
             secondary_y=True,
         )
     st.plotly_chart(commitment, use_container_width=True)
+
+    if last_run.get("event_enabled", False):
+        st.subheader("Unexpected load event stress test")
+        st.caption(
+            "This post-optimization estimate does not change the day-ahead "
+            "schedule. It covers only the event window and does not model "
+            "post-event recovery or reproduce the paper's wiper-trip test."
+        )
+        event_rows = []
+        for event_scenario_id in last_run["scenario_ids"]:
+            event_response = last_run["event_responses"][event_scenario_id]
+            event_rows.append(
+                {
+                    "Scenario": SCENARIOS[event_scenario_id],
+                    "Added load (kW)": event_response["event_kw"],
+                    "Unserved minutes": round(
+                        event_response["unserved_minutes"], 1
+                    ),
+                    "Unserved energy (kWh)": round(
+                        event_response["unserved_kwh"], 2
+                    ),
+                    "Peak unserved (kW)": round(
+                        event_response["peak_unserved_kw"], 1
+                    ),
+                    "Generator support (kWh)": round(
+                        event_response["generator_support_kwh"], 2
+                    ),
+                    "Battery support (kWh)": round(
+                        event_response["battery_support_kwh"], 2
+                    ),
+                    "Supercapacitor support (kWh)": round(
+                        event_response["sc_support_kwh"], 2
+                    ),
+                }
+            )
+        st.dataframe(
+            pd.DataFrame(event_rows),
+            hide_index=True,
+            use_container_width=True,
+        )
+
+        selected_event = last_run["event_responses"][scenario_id]
+        event_hours = selected_event["time_min"] / 60
+        event_figure = go.Figure()
+        event_figure.add_trace(
+            go.Scatter(
+                x=event_hours,
+                y=np.full(len(event_hours), selected_event["event_kw"]),
+                name="Additional event load",
+                mode="lines+markers",
+                line_shape="hv",
+            )
+        )
+        for key, label in (
+            ("generator_support_kw", "Generator headroom"),
+            ("sc_support_kw", "Supercapacitor response"),
+            ("battery_support_kw", "Battery response"),
+            ("unserved_kw", "Unserved load"),
+        ):
+            event_figure.add_trace(
+                go.Scatter(
+                    x=event_hours,
+                    y=selected_event[key],
+                    name=label,
+                    mode="lines+markers",
+                    line_shape="hv",
+                )
+            )
+        event_figure.update_layout(
+            title=f"Event response — {selected_result_name}",
+            xaxis_title="Hour of day",
+            yaxis_title="Power (kW)",
+            hovermode="x unified",
+            legend_title="",
+        )
+        st.plotly_chart(event_figure, use_container_width=True)
 
     csv_buffer = StringIO()
     writer = csv.writer(csv_buffer)

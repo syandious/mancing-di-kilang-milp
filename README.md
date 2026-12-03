@@ -74,11 +74,19 @@ coarser steps stay conservative on security.
   physical hook-load / mud-pump / top-drive profile. The corrected equipment
   settings alone do not reproduce the paper's results. Replace it with the
   paper's load data before making paper-alignment claims.
+- The workbook contains per-phase summaries, not the time-resolved load series
+  needed to replace `build_profile()` faithfully. The live solver therefore
+  continues to use its synthetic profile; workbook phase charts remain reference
+  data.
 - With the synthetic profile, S3 and S4 still return the same fuel use and the
   supercapacitor is unused. This is not a reproduction of the paper's reported
   S4 saving; the actual physical profile is needed to evaluate that result.
-- The wiper-trip disturbance test is not implemented because its time-series
-  load event was not provided. Battery cycles/day and phase-specific low-load
+- The dashboard can run an optional user-defined, post-optimization load-spike
+  test. It estimates event-window support from online genset headroom and
+  storage limits without re-optimizing; it omits ramp/start dynamics and
+  post-event recovery. This exploratory test is not a reproduction of the
+  paper's wiper-trip event, whose load profile was not provided.
+- Battery cycles/day and phase-specific low-load
   attribution are also not reported by the live solver; cycle-count results need
   a defined cycle metric and the source profile.
 - The dashboard reports fuel cost, not equipment CAPEX.
