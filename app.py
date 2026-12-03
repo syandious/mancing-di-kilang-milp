@@ -524,6 +524,35 @@ else:
             "The workbook notes that these S2 figures come from different sources "
             "and may not match."
         )
+        if selected_scenario_id is not None:
+            selected_phase_row = model_phase.loc[
+                model_phase["Skenario"].eq(f"S{selected_scenario_id}")
+            ]
+            if selected_phase_row.empty:
+                st.warning(
+                    f"No model metrics were found for S{selected_scenario_id} "
+                    f"during {selected_phase}."
+                )
+            else:
+                phase_row = selected_phase_row.iloc[0]
+                phase_metrics = st.columns(4)
+                phase_metrics[0].metric(
+                    "Average gensets online",
+                    f"{float(phase_row['Genset menyala rata-rata']):,.2f}",
+                )
+                phase_metrics[1].metric(
+                    "Fuel by phase",
+                    f"{float(phase_row['BBM (L)']):,.2f} L",
+                )
+                phase_metrics[2].metric(
+                    "Average phase load",
+                    f"{float(phase_row['Beban rata-rata (kW)']):,.2f} kW",
+                )
+                phase_metrics[3].metric(
+                    "Average phase loading",
+                    f"{float(phase_row['Loading rata-rata (%)']):,.2f}%",
+                )
+
         source_charts = st.columns(3)
         for column, metric, title, yaxis_title in zip(
             source_charts,
@@ -541,42 +570,6 @@ else:
                         yaxis_title,
                     ),
                     use_container_width=True,
-                )
-
-        if selected_scenario_id is not None:
-            selected_phase_row = model_phase.loc[
-                model_phase["Skenario"].eq(f"S{selected_scenario_id}")
-            ]
-            if selected_phase_row.empty:
-                st.warning(
-                    f"No model metrics were found for S{selected_scenario_id} "
-                    f"during {selected_phase}."
-                )
-            else:
-                phase_row = selected_phase_row.iloc[0]
-                st.markdown(
-                    f"#### S{selected_scenario_id} — {selected_phase} phase metrics"
-                )
-                st.caption(
-                    "Workbook reference values; these do not change the live "
-                    "full-day optimization."
-                )
-                phase_metrics = st.columns(4)
-                phase_metrics[0].metric(
-                    "Average gensets online",
-                    f"{float(phase_row['Genset menyala rata-rata']):,.2f}",
-                )
-                phase_metrics[1].metric(
-                    "Fuel by phase",
-                    f"{float(phase_row['BBM (L)']):,.2f} L",
-                )
-                phase_metrics[2].metric(
-                    "Average phase load",
-                    f"{float(phase_row['Beban rata-rata (kW)']):,.2f} kW",
-                )
-                phase_metrics[3].metric(
-                    "Average phase loading",
-                    f"{float(phase_row['Loading rata-rata (%)']):,.2f}%",
                 )
 
         for scenario_name in ("S3", "S4"):
